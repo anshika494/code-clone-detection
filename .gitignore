@@ -40,3 +40,4 @@ checkpoints/logs/
 # Large trained model
 
 checkpoints/best_model.pt
+checkpoints/best_model_old.pt

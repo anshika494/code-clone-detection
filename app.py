@@ -8,7 +8,6 @@ Provides a REST API backend for the web interface.
 import sys
 import json
 import logging
-import traceback
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -141,6 +140,72 @@ def heuristic_similarity(code1: str, code2: str) -> Dict[str, Any]:
     }
 
 
+def exact_clone_type(code1: str, code2: str) -> Optional[str]:
+    """
+    Rule-based check for the clone types that need no model.
+
+    "T1": same tokens once comments and whitespace are ignored.
+    "T2": same tokens after consistently renaming identifiers and
+          replacing literals.
+    None: neither, so only the model can judge.
+    """
+    from src.preprocessing import CodePreprocessor, IdentifierNormalizer
+
+    preprocessor = CodePreprocessor({})
+    normalizer = IdentifierNormalizer()
+    t1 = preprocessor.tokenize(preprocessor.preprocess(code1))
+    t2 = preprocessor.tokenize(preprocessor.preprocess(code2))
+
+    if not t1 or not t2:
+        return None
+    if t1 == t2:
+        return "T1"
+
+    def canonical(tokens):
+        names, out = {}, []
+        for token in tokens:
+            kind = normalizer.normalize_token(token)
+            if kind in ("<ID>", "<TYPE>"):
+                out.append(f"{kind}{names.setdefault(token, len(names))}")
+            else:
+                out.append(kind)
+        return out
+
+    return "T2" if canonical(t1) == canonical(t2) else None
+
+
+def statement_similarity(code1: str, code2: str) -> float:
+    """
+    Share of statements two snippets have in common (0 to 1), ignoring
+    formatting, comments, identifier names and literal values.
+    """
+    from difflib import SequenceMatcher
+    from src.preprocessing import CodePreprocessor, IdentifierNormalizer
+
+    preprocessor = CodePreprocessor({})
+    normalizer = IdentifierNormalizer()
+
+    def statements(code):
+        out, current = [], []
+        depth = 0  # keeps the semicolons inside for(...) together
+        for token in preprocessor.tokenize(preprocessor.preprocess(code)):
+            depth += {"(": 1, ")": -1}.get(token, 0)
+            if token in ("{", "}", ";") and depth <= 0:
+                if current:
+                    out.append(" ".join(current))
+                current = []
+            else:
+                current.append(normalizer.normalize_token(token))
+        if current:
+            out.append(" ".join(current))
+        return out
+
+    a, b = statements(code1), statements(code2)
+    if not a or not b:
+        return 0.0
+    return SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -225,8 +290,8 @@ def detect():
                     ),
                     "steps": [
                         "Comment removal & whitespace normalization",
-                        "Identifier and literal normalization",
-                        "CodeBERT tokenization (max 512 tokens)",
+                        "Input preparation as configured at training time",
+                        "CodeBERT tokenization",
                         "Siamese forward pass → 256-dim L2-normalized embeddings",
                         "Cosine similarity computation",
                         f"Threshold comparison ({threshold:.4f})",
@@ -269,26 +334,28 @@ def detect():
                 "warning": _model_status.get("message"),
             }
 
-        # Add clone type classification — only meaningful when is_clone is True
-        sim = result["similarity"]
-        if not result["is_clone"]:
-            clone_type = "Not a clone"
-        elif sim >= 0.95:
-            clone_type = "T1 — Exact / near-exact clone"
-        elif sim >= 0.80:
-            clone_type = "T2 — Renamed / lightly modified clone"
-        elif sim >= 0.60:
-            clone_type = "T3 — Near-miss clone (modified statements)"
+        # T1/T2 are decided by comparing tokens. For other pairs the model
+        # decides clone or not, and statement overlap only estimates T3 vs T4.
+        exact = exact_clone_type(code1, code2)
+        if exact:
+            result["is_clone"] = True
+            result["confidence"] = "very high"
+            result["clone_type"] = {
+                "T1": "T1: exact clone",
+                "T2": "T2: renamed clone",
+            }[exact]
+        elif result["is_clone"]:
+            overlap = statement_similarity(code1, code2)
+            label = "T3: near-miss" if overlap >= 0.5 else "T4: semantic"
+            result["clone_type"] = f"Likely {label} ({overlap:.0%} statement overlap)"
         else:
-            clone_type = "T4 — Semantic clone (same behavior, different impl.)"
-
-        result["clone_type"] = clone_type
+            result["clone_type"] = "Not a clone"
 
         return jsonify(result)
 
     except Exception as e:
-        logger.error(f"Detection error: {traceback.format_exc()}")
-        return jsonify({"error": str(e), "traceback": traceback.format_exc()}), 500
+        logger.exception("Detection error")
+        return jsonify({"error": "Detection failed. See server logs."}), 500
 
 
 @app.route("/api/preprocess", methods=["POST"])

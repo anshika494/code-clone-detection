@@ -276,6 +276,12 @@ class CodePreprocessor:
         self.min_tokens = pp_config.get("min_tokens", 10)
         self.max_tokens = pp_config.get("max_tokens", 512)
 
+        # Optional: feed the linearized AST to the model instead of source text
+        self.ast_processor = None
+        if config.get("ast", {}).get("use_as_input", False):
+            from src.ast_processing import ASTProcessor
+            self.ast_processor = ASTProcessor(config)
+
         self.comment_remover = CommentRemover()
         self.normalizer = IdentifierNormalizer(
             normalize_identifiers=self.normalize_ids,
@@ -315,10 +321,18 @@ class CodePreprocessor:
         """
         Full pipeline: preprocess → tokenize → normalize → rejoin.
 
-        Returns a normalized token string suitable for model input.
+        Returns the string given to the model: the linearized AST if enabled,
+        otherwise comment-free source, normalized only if configured.
         """
+        if self.ast_processor is not None:
+            return self.ast_processor.get_token_string(source_code)
+
         # Remove comments
         code = self.preprocess(source_code)
+
+        # Keep the original names and literals unless normalization is on
+        if not (self.normalize_ids or self.normalize_lits):
+            return code.lower() if self.lowercase else code
 
         # Tokenize
         tokens = self.tokenize(code)
@@ -414,8 +428,8 @@ class BatchPreprocessor:
         # Filter out pairs with too few tokens
         valid = [
             p for p in processed
-            if (len(p["code1_processed"].split()) >= self.preprocessor.min_tokens
-                and len(p["code2_processed"].split()) >= self.preprocessor.min_tokens)
+            if (len(self.preprocessor.tokenize(p["code1_processed"])) >= self.preprocessor.min_tokens
+                and len(self.preprocessor.tokenize(p["code2_processed"])) >= self.preprocessor.min_tokens)
         ]
 
         n_filtered = len(processed) - len(valid)

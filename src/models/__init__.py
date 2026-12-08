@@ -275,16 +275,36 @@ class SiameseCloneDetector(nn.Module):
 
         if labels is not None:
             if self.loss_type == "triplet":
-                # For triplet loss, we split batch into anchor/pos/neg
-                # Assumes batch is organized as pairs; use positive pairs as anchor-pos
-                # and negative samples as negatives
-                # This is a simplified approach; full triplet mining is in the trainer
-                loss = torch.tensor(0.0, device=emb1.device)
+                loss = self._in_batch_triplet_loss(emb1, emb2, labels)
             else:
                 loss = self.criterion(emb1, emb2, labels)
             output["loss"] = loss
 
         return output
+
+    def _in_batch_triplet_loss(
+        self,
+        emb1: torch.Tensor,
+        emb2: torch.Tensor,
+        labels: torch.Tensor,
+    ) -> torch.Tensor:
+        """
+        Triplet loss with in-batch hard negatives. Each clone pair gives an
+        (anchor, positive); the negative is the most similar snippet from any
+        other row. Assumes other rows are unrelated to the anchor.
+        """
+        batch_size = emb1.shape[0]
+        clones = labels > 0.5
+        if batch_size < 2 or not clones.any():
+            return (emb1 * 0).sum()  # zero, but still differentiable
+
+        candidates = torch.cat([emb1, emb2], dim=0)          # [2B, D]
+        sims = emb1 @ candidates.T                           # [B, 2B]
+        own_row = torch.eye(batch_size, dtype=torch.bool, device=emb1.device)
+        sims = sims.masked_fill(own_row.repeat(1, 2), float("-inf"))
+        negatives = candidates[sims.argmax(dim=1)]
+
+        return self.criterion(emb1[clones], emb2[clones], negatives[clones])
 
     def get_similarity(
         self,

@@ -37,21 +37,20 @@ dataset:
 ast:
   parser: "tree-sitter"   # "tree-sitter" | "javalang"
   language: "java"
-  grammar_path: "data/raw/tree-sitter-java"
-
   # Linearization strategy
   traversal: "preorder"   # "preorder" | "postorder" | "bfs"
   include_node_types: true
   include_values: true
-  max_token_length: 128   # reduced from 512; avg code is ~62 tokens — safe cut
+  max_token_length: 512   # CodeBERT limit; whole programs are often well over 128
+  use_as_input: false     # true = feed linearized AST to the model (--use-ast)
 
 # ----------------------------------------------------------
 # Preprocessing
 # ----------------------------------------------------------
 preprocessing:
   remove_comments: true
-  normalize_identifiers: true
-  normalize_literals: true
+  normalize_identifiers: false
+  normalize_literals: false
   lowercase: false
   min_tokens: 10
   max_tokens: 512
@@ -86,7 +85,7 @@ model:
 training:
   output_dir: "checkpoints"
   epochs: 10
-  batch_size: 32
+  batch_size: 8          # 512-token pairs; raise if GPU memory allows
   learning_rate: 2.0e-5
   weight_decay: 0.01
   warmup_ratio: 0.1

@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import numpy as np
 import torch
 
-from src.utils import load_config, setup_logging, set_seed
+from src.utils import load_config, setup_logging, set_seed, apply_checkpoint_config
 from src.preprocessing import CodePreprocessor
 from src.embeddings import load_model_checkpoint, EmbeddingGenerator
 from src.evaluation import find_optimal_threshold
@@ -79,11 +79,13 @@ class CloneDetector:
         from src.embeddings import create_embedding_model
         from src.models import SiameseCloneDetector
 
+        ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        config = apply_checkpoint_config(config, ckpt)
+
         model = SiameseCloneDetector(config)
         _, tokenizer = create_embedding_model(config)
 
-        # Load checkpoint
-        ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        # Load weights
         state = ckpt.get("model_state_dict", ckpt)
         model.load_state_dict(state)
         logger.info(f"Loaded model from {checkpoint_path}")

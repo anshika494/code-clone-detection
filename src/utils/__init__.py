@@ -304,3 +304,16 @@ def get_environment_info() -> Dict:
         pass
 
     return info
+
+
+def apply_checkpoint_config(config: dict, checkpoint: dict) -> dict:
+    """
+    Return config with the model-input settings saved in the checkpoint, so
+    evaluation and inference prepare code the same way training did.
+    """
+    saved = checkpoint.get("config") or {}
+    merged = dict(config)
+    for key in ("model", "preprocessing", "ast"):
+        if key in saved:
+            merged[key] = saved[key]
+    return merged

@@ -23,9 +23,10 @@ import torch
 from torch.utils.data import DataLoader
 
 from src.utils import load_config, setup_logging, set_seed, get_environment_info, model_summary
-from src.dataset import BigCloneBenchLoader, BigCloneBenchDataset, SyntheticCloneDataset
+from src.dataset import (
+    BigCloneBenchLoader, BigCloneBenchDataset, SyntheticCloneDataset, load_pair_files,
+)
 from src.preprocessing import CodePreprocessor, BatchPreprocessor
-from src.ast_processing import ASTProcessor
 from src.embeddings import create_embedding_model
 from src.models import SiameseCloneDetector
 from src.models.trainer import SiameseTrainer
@@ -54,10 +55,12 @@ def parse_args():
     parser.add_argument("--resume", type=str, default=None, help="Resume from checkpoint")
     parser.add_argument("--synthetic", action="store_true",
                         help="Use synthetic data (for development without BCB)")
+    parser.add_argument("--pairs-prefix", type=str, default=None,
+                        help="Load <prefix>_{train,val,test}_pairs.json from processed_dir")
     parser.add_argument("--max-pairs", type=int, default=None,
                         help="Limit number of pairs (for quick experiments)")
     parser.add_argument("--use-ast", action="store_true",
-                        help="Use AST-linearized tokens as input instead of raw code")
+                        help="Use AST-linearized tokens as input instead of source code")
     parser.add_argument("--no-fp16", action="store_true", help="Disable mixed precision")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     parser.add_argument("--log-level", type=str, default="INFO",
@@ -67,7 +70,7 @@ def parse_args():
 
 def build_dataloaders(
     train_pairs, val_pairs, test_pairs,
-    tokenizer, config, use_ast: bool = False,
+    tokenizer, config,
 ):
     """Build train/val/test DataLoaders."""
     max_length = config.get("ast", {}).get("max_token_length", 512)
@@ -75,36 +78,14 @@ def build_dataloaders(
     num_workers = config.get("performance", {}).get("num_workers", 4)
     pin_memory = config.get("performance", {}).get("pin_memory", True)
 
-    # Use AST-linearized or preprocessed code
-    if use_ast:
-        code1_key = "code1_ast"
-        code2_key = "code2_ast"
-    else:
-        code1_key = "code1_processed"
-        code2_key = "code2_processed"
-
-    def remap_pairs(pairs, c1k, c2k):
-        """Remap code keys if AST keys don't exist, fall back to processed."""
-        remapped = []
-        for p in pairs:
-            rp = dict(p)
-            rp["code1"] = p.get(c1k) or p.get("code1_processed") or p["code1"]
-            rp["code2"] = p.get(c2k) or p.get("code2_processed") or p["code2"]
-            remapped.append(rp)
-        return remapped
-
-    train_data = remap_pairs(train_pairs, code1_key, code2_key)
-    val_data = remap_pairs(val_pairs, code1_key, code2_key)
-    test_data = remap_pairs(test_pairs, code1_key, code2_key)
-
     train_dataset = BigCloneBenchDataset(
-        train_data, tokenizer=tokenizer, max_length=max_length, split="train"
+        train_pairs, tokenizer=tokenizer, max_length=max_length, split="train"
     )
     val_dataset = BigCloneBenchDataset(
-        val_data, tokenizer=tokenizer, max_length=max_length, split="val"
+        val_pairs, tokenizer=tokenizer, max_length=max_length, split="val"
     )
     test_dataset = BigCloneBenchDataset(
-        test_data, tokenizer=tokenizer, max_length=max_length, split="test"
+        test_pairs, tokenizer=tokenizer, max_length=max_length, split="test"
     )
 
     train_loader = DataLoader(
@@ -158,6 +139,8 @@ def main():
         config["model"]["siamese"]["loss"] = args.loss
     if args.output_dir:
         config["training"]["output_dir"] = args.output_dir
+    if args.use_ast:
+        config.setdefault("ast", {})["use_as_input"] = True
     if args.no_fp16:
         config["training"]["fp16"] = False
 
@@ -183,6 +166,10 @@ def main():
         t_labels = [p["label"] for p in train_pairs]
         train_pairs, val_pairs = train_test_split(train_pairs, test_size=0.1,
                                                    stratify=t_labels, random_state=42)
+    elif args.pairs_prefix:
+        train_pairs, val_pairs, test_pairs = load_pair_files(
+            config["dataset"]["processed_dir"], args.pairs_prefix
+        )
     else:
         loader = BigCloneBenchLoader(config)
         train_pairs, val_pairs, test_pairs = loader.load_pairs()
@@ -208,21 +195,6 @@ def main():
     val_pairs = batch_preprocessor.process_dataset(val_pairs, show_progress=False)
     test_pairs = batch_preprocessor.process_dataset(test_pairs, show_progress=False)
 
-    # Optional: AST linearization
-    if args.use_ast:
-        logger.info("Generating AST token sequences...")
-        ast_processor = ASTProcessor(config)
-
-        def add_ast_tokens(pairs):
-            for pair in pairs:
-                pair["code1_ast"] = ast_processor.get_token_string(pair["code1"])
-                pair["code2_ast"] = ast_processor.get_token_string(pair["code2"])
-            return pairs
-
-        train_pairs = add_ast_tokens(train_pairs)
-        val_pairs = add_ast_tokens(val_pairs)
-        test_pairs = add_ast_tokens(test_pairs)
-
     # -----------------------------------------------------------------------
     # 3. Model & Tokenizer
     # -----------------------------------------------------------------------
@@ -242,7 +214,7 @@ def main():
 
     train_loader, val_loader, test_loader = build_dataloaders(
         train_pairs, val_pairs, test_pairs,
-        tokenizer, config, use_ast=args.use_ast
+        tokenizer, config
     )
 
     logger.info(
@@ -285,9 +257,12 @@ def main():
 
     # Load best model
     best_ckpt = Path(output_dir) / "best_model.pt"
+    threshold = None
     if best_ckpt.exists():
         checkpoint = torch.load(best_ckpt, map_location="cpu", weights_only=False)
         model.load_state_dict(checkpoint["model_state_dict"])
+        # Threshold picked on the validation set for this checkpoint
+        threshold = checkpoint.get("metrics", {}).get("optimal_threshold")
 
     device = next(model.parameters()).device
     model.eval()
@@ -311,6 +286,7 @@ def main():
         similarities=np.array(all_sims),
         labels=np.array(all_labels),
         clone_types=np.array(all_types),
+        threshold=threshold,
     )
     evaluator.plot_results(np.array(all_sims), np.array(all_labels))
 

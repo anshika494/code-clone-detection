@@ -71,8 +71,8 @@ def preprocess_split(
         pair["code2_processed"] = preprocessor.preprocess_for_model(pair["code2"])
 
         # Validate
-        t1 = pair["code1_processed"].split()
-        t2 = pair["code2_processed"].split()
+        t1 = preprocessor.tokenize(pair["code1_processed"])
+        t2 = preprocessor.tokenize(pair["code2_processed"])
         if len(t1) >= preprocessor.min_tokens and len(t2) >= preprocessor.min_tokens:
             processed.append(pair)
 

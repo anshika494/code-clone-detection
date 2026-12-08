@@ -75,24 +75,6 @@ class TreeSitterParser(BaseASTParser):
     AST-relevant nodes by skipping punctuation/whitespace.
     """
 
-    # Node types to include (AST-level nodes, not tokens)
-    STRUCTURAL_NODE_TYPES = {
-        "method_declaration", "constructor_declaration", "class_declaration",
-        "interface_declaration", "block", "expression_statement",
-        "local_variable_declaration", "return_statement", "if_statement",
-        "while_statement", "for_statement", "enhanced_for_statement",
-        "try_statement", "catch_clause", "finally_clause",
-        "method_invocation", "object_creation_expression",
-        "assignment_expression", "binary_expression", "unary_expression",
-        "conditional_expression", "array_access", "field_access",
-        "identifier", "decimal_integer_literal", "hex_integer_literal",
-        "floating_point_literal", "character_literal", "string_literal",
-        "boolean_type", "void_type", "integral_type", "floating_point_type",
-        "type_identifier", "array_type", "generic_type",
-        "formal_parameter", "argument_list", "variable_declarator",
-        "cast_expression", "instanceof_expression", "lambda_expression",
-    }
-
     # Token leaf node types
     LEAF_NODE_TYPES = {
         "identifier", "decimal_integer_literal", "hex_integer_literal",
@@ -103,43 +85,20 @@ class TreeSitterParser(BaseASTParser):
         "type_identifier",
     }
 
-    def __init__(self, grammar_path: Optional[str] = None):
-        self.grammar_path = grammar_path
+    def __init__(self):
         self._parser = None
-        self._language = None
         self._init_parser()
 
     def _init_parser(self):
-        """Initialize Tree-Sitter parser with Java grammar."""
+        """Initialize Tree-Sitter with the tree-sitter-java grammar package."""
         try:
-            import tree_sitter
+            import tree_sitter_java
             from tree_sitter import Language, Parser
 
-            if self.grammar_path:
-                # Build from local grammar
-                Language.build_library(
-                    "build/tree-sitter-java.so",
-                    [self.grammar_path]
-                )
-                self._language = Language("build/tree-sitter-java.so", "java")
-            else:
-                # Try tree-sitter-languages package
-                try:
-                    from tree_sitter_languages import get_language, get_parser
-                    self._language = get_language("java")
-                    self._parser = get_parser("java")
-                    logger.info("Tree-Sitter Java parser initialized via tree_sitter_languages")
-                    return
-                except ImportError:
-                    logger.warning("tree_sitter_languages not available")
-                    return
-
-            self._parser = Parser()
-            self._parser.set_language(self._language)
+            self._parser = Parser(Language(tree_sitter_java.language()))
             logger.info("Tree-Sitter Java parser initialized")
-
         except ImportError:
-            logger.warning("tree-sitter not installed. Install with: pip install tree-sitter tree-sitter-languages")
+            logger.warning("Install with: pip install tree-sitter tree-sitter-java")
         except Exception as e:
             logger.warning(f"Failed to initialize Tree-Sitter: {e}")
 
@@ -153,20 +112,20 @@ class TreeSitterParser(BaseASTParser):
 
         try:
             tree = self._parser.parse(bytes(source_code, "utf-8"))
-            return self._convert_node(tree.root_node, source_code)
+            return self._convert_node(tree.root_node)
         except Exception as e:
             logger.debug(f"Tree-Sitter parse error: {e}")
             return None
 
-    def _convert_node(self, ts_node, source_code: str) -> ASTNode:
+    def _convert_node(self, ts_node) -> ASTNode:
         """Recursively convert Tree-Sitter node to ASTNode."""
         node_type = ts_node.type
 
         # Extract value for leaf nodes
         value = None
         if ts_node.child_count == 0 or node_type in self.LEAF_NODE_TYPES:
-            start, end = ts_node.start_byte, ts_node.end_byte
-            value = source_code[start:end]
+            # .text is byte-accurate, so non-ASCII source is sliced correctly
+            value = ts_node.text.decode("utf-8", errors="replace")
 
         ast_node = ASTNode(
             node_type=node_type,
@@ -174,11 +133,15 @@ class TreeSitterParser(BaseASTParser):
             children=[]
         )
 
-        # Recurse into children (skip punctuation/whitespace)
+        if value is not None:
+            return ast_node
+
+        # Recurse into children (skip punctuation/comments)
         for child in ts_node.children:
-            if child.type not in {";", ",", "(", ")", "{", "}", "[", "]", ".", ":", "//", "/*", "*/"}:
+            if child.type not in {";", ",", "(", ")", "{", "}", "[", "]", ".", ":",
+                                  "line_comment", "block_comment"}:
                 ast_node.children.append(
-                    self._convert_node(child, source_code)
+                    self._convert_node(child)
                 )
 
         return ast_node
@@ -256,7 +219,7 @@ class JavalangParser(BaseASTParser):
         for code in [source_code, self._wrap_in_class(source_code)]:
             try:
                 tree = self._javalang.parse.parse(code)
-                return self._convert_compilation_unit(tree)
+                return self._convert_node(tree)
             except Exception:
                 continue
 
@@ -267,54 +230,29 @@ class JavalangParser(BaseASTParser):
     def _wrap_in_class(code: str) -> str:
         return f"public class Wrapper {{\n{code}\n}}"
 
-    def _convert_compilation_unit(self, tree) -> ASTNode:
-        """Convert javalang CompilationUnit to ASTNode."""
-        root = ASTNode(node_type="COMPILATION_UNIT")
-        for _, node in tree:
-            if node is not None:
-                child = self._convert_node(node)
-                if child:
-                    root.children.append(child)
-        return root
-
-    def _convert_node(self, jl_node) -> Optional[ASTNode]:
-        """Recursively convert javalang AST node."""
-        if jl_node is None:
-            return None
-
+    def _convert_node(self, jl_node) -> ASTNode:
+        """Convert a javalang node, visiting each child exactly once."""
         node_class = type(jl_node).__name__
         node_type = self.NODE_TYPE_MAP.get(node_class, node_class.upper())
 
         # Extract value for terminal nodes
         value = None
-        if hasattr(jl_node, "value") and isinstance(jl_node.value, str):
-            value = jl_node.value
-        elif hasattr(jl_node, "member") and isinstance(jl_node.member, str):
-            value = jl_node.member
-        elif hasattr(jl_node, "name") and isinstance(jl_node.name, str):
-            value = jl_node.name
+        for attr in ("value", "member", "name"):
+            candidate = getattr(jl_node, attr, None)
+            if isinstance(candidate, str):
+                value = candidate
+                break
 
         ast_node = ASTNode(node_type=node_type, value=value)
 
-        # Recurse into child nodes
-        for attr_name in dir(jl_node):
-            if attr_name.startswith("_"):
-                continue
-            try:
-                attr_val = getattr(jl_node, attr_name)
-            except Exception:
-                continue
-
-            if hasattr(attr_val, "attrs"):  # javalang AST node
-                child = self._convert_node(attr_val)
-                if child:
-                    ast_node.children.append(child)
-            elif isinstance(attr_val, (list, set, frozenset)):
-                for item in attr_val:
-                    if hasattr(item, "attrs"):
-                        child = self._convert_node(item)
-                        if child:
-                            ast_node.children.append(child)
+        # jl_node.children holds the fields in grammar order (some are lists)
+        stack = list(reversed(jl_node.children))
+        while stack:
+            item = stack.pop()
+            if isinstance(item, (list, tuple)):
+                stack.extend(reversed(item))
+            elif isinstance(item, self._javalang.ast.Node):
+                ast_node.children.append(self._convert_node(item))
 
         return ast_node
 
@@ -420,7 +358,6 @@ class ASTProcessor:
     def __init__(self, config: Dict):
         ast_config = config.get("ast", {})
         parser_type = ast_config.get("parser", "tree-sitter")
-        grammar_path = ast_config.get("grammar_path")
 
         self.traversal = ast_config.get("traversal", "preorder")
         self.include_node_types = ast_config.get("include_node_types", True)
@@ -431,7 +368,7 @@ class ASTProcessor:
         self.primary_parser: Optional[BaseASTParser] = None
         self.fallback_parser: Optional[BaseASTParser] = None
 
-        ts_parser = TreeSitterParser(grammar_path)
+        ts_parser = TreeSitterParser()
         jl_parser = JavalangParser()
 
         if parser_type == "tree-sitter":
