@@ -1,0 +1,31 @@
+{
+  "overall": {
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "threshold": 1.0,
+    "roc_auc": 1.0,
+    "pr_auc": 1.0,
+    "true_positives": 500,
+    "true_negatives": 500,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "specificity": 1.0,
+    "npv": 1.0
+  },
+  "per_clone_type": {
+    "Non-Clone": {
+      "count": 500,
+      "true_negative_rate": 1.0,
+      "false_positive_rate": 0.0
+    },
+    "T3 (Near-Miss)": {
+      "count": 500,
+      "recall": 1.0,
+      "precision": 1.0,
+      "f1": 1.0,
+      "avg_similarity": 1.0
+    }
+  }
+}
