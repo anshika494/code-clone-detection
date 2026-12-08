@@ -38,3 +38,7 @@ tensorboard>=2.13.0
 # Development / testing
 pytest>=7.3.0
 pytest-cov>=4.0.0
+
+flask>=3.0.0
+flask-cors>=4.0.0
+gunicorn>=21.2.0

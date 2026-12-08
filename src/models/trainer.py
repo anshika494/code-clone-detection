@@ -333,8 +333,16 @@ class SiameseTrainer:
         sims = np.array(all_sims)
         labels_arr = np.array(all_labels)
 
-        # Find optimal threshold on validation set
-        threshold, _ = find_optimal_threshold(sims, labels_arr)
+        # Find optimal threshold on validation set within configured range
+        inf_cfg = self.config.get("inference", {})
+        threshold_range = tuple(inf_cfg.get("threshold_range", (0.3, 0.9)))
+        threshold_steps = int(inf_cfg.get("threshold_steps", 60))
+        threshold, _ = find_optimal_threshold(
+            sims,
+            labels_arr,
+            n_steps=threshold_steps,
+            threshold_range=threshold_range,
+        )
         metrics = compute_metrics(sims, labels_arr, threshold=threshold)
         metrics["loss"] = total_loss / max(n_batches, 1)
         metrics["optimal_threshold"] = threshold

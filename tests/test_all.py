@@ -430,6 +430,11 @@ class TestLossFunctions(unittest.TestCase):
         loss = loss_fn(emb1, emb2, labels)
         self.assertGreaterEqual(loss.item(), 0)
 
+    def test_cosine_loss_rejects_invalid_margin(self):
+        from src.models import CosineSimilarityLoss
+        with self.assertRaises(ValueError):
+            CosineSimilarityLoss(margin=1.0)
+
     def test_triplet_loss(self):
         from src.models import TripletLoss
         loss_fn = TripletLoss(margin=0.5)
@@ -756,6 +761,30 @@ class TestPipelineIntegration(unittest.TestCase):
         self.assertIn("overall", results)
         self.assertIn("f1", results["overall"])
         self.assertIn("roc_auc", results["overall"])
+
+    def test_web_api_threshold_consistency(self):
+        """Ensure /api/detect recomputes is_clone using the effective threshold."""
+        from unittest.mock import patch
+        import app as web_app
+
+        class FakeDetector:
+            threshold = 1.0
+
+            def detect(self, code1, code2):
+                return 0.99997, False
+
+        client = web_app.app.test_client()
+        with patch.object(web_app, "get_detector", return_value=FakeDetector()):
+            resp = client.post(
+                "/api/detect",
+                json={"code1": JAVA_FACTORIAL, "code2": JAVA_FACTORIAL},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertEqual(data["threshold"], 0.5)
+        self.assertTrue(data["is_clone"])
+        self.assertGreaterEqual(data["similarity"], data["threshold"])
 
 
 # ---------------------------------------------------------------------------

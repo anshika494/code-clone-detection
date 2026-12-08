@@ -64,6 +64,13 @@ def get_detector():
         from scripts.inference import CloneDetector
         config = get_config()
         _detector = CloneDetector.from_checkpoint(str(checkpoint_path), config)
+        default_threshold = float(config.get("inference", {}).get("threshold", 0.50))
+        if _detector.threshold >= 0.90:
+            logger.warning(
+                f"Checkpoint optimal_threshold ({_detector.threshold:.4f}) >= 0.90; "
+                f"falling back to {default_threshold:.4f}"
+            )
+            _detector.threshold = default_threshold
         _model_status = {"loaded": True, "error": None, "message": "Model loaded successfully"}
         logger.info("CloneDetector loaded successfully.")
     except Exception as e:
@@ -151,7 +158,7 @@ def status():
     return jsonify({
         "server": "running",
         "model": _model_status,
-        "checkpoint_exists": Path("checkpoints/best_model.pt").exists(),
+        "checkpoint_exists": (Path(__file__).parent / "checkpoints" / "best_model.pt").exists(),
     })
 
 
@@ -190,10 +197,12 @@ def detect():
     try:
         if detector is not None:
             # Use neural model
-            similarity, is_clone = detector.detect(code1, code2)
-            threshold = detector.threshold
+            similarity, _ = detector.detect(code1, code2)
+            similarity = min(1.0, max(-1.0, float(similarity)))
+            threshold = float(detector.threshold)
             if threshold >= 0.90:
                 threshold = 0.50
+            is_clone = bool(similarity >= threshold)
             confidence_gap = abs(similarity - threshold)
             confidence = (
                 "very high" if confidence_gap > 0.3

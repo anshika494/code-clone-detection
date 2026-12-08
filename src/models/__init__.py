@@ -68,6 +68,11 @@ class CosineSimilarityLoss(nn.Module):
 
     def __init__(self, margin: float = 0.5):
         super().__init__()
+        if not (-1.0 <= margin < 1.0):
+            raise ValueError(
+                f"CosineSimilarityLoss margin must be in [-1.0, 1.0), got {margin}. "
+                "A margin >= 1.0 zeroes out the non-clone penalty."
+            )
         self.margin = margin
 
     def forward(
@@ -212,7 +217,14 @@ class SiameseCloneDetector(nn.Module):
         if self.loss_type == "contrastive":
             self.criterion = ContrastiveLoss(margin=margin)
         elif self.loss_type == "cosine":
-            self.criterion = CosineSimilarityLoss(margin=margin)
+            # Config default margin=1.0 is for Euclidean ContrastiveLoss; clamp for cosine
+            cosine_margin = margin if margin < 1.0 else 0.5
+            if margin >= 1.0:
+                logger.warning(
+                    f"CosineSimilarityLoss requires margin < 1.0 (got {margin}); "
+                    f"using {cosine_margin} instead."
+                )
+            self.criterion = CosineSimilarityLoss(margin=cosine_margin)
         elif self.loss_type == "triplet":
             self.criterion = TripletLoss(margin=margin)
         elif self.loss_type == "ntxent":

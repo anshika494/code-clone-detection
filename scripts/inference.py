@@ -90,8 +90,16 @@ class CloneDetector:
 
         # Get threshold from checkpoint if not provided
         if threshold is None:
-            threshold = ckpt.get("metrics", {}).get("optimal_threshold", 0.5)
-            logger.info(f"Using threshold from checkpoint: {threshold:.4f}")
+            default_threshold = float(config.get("inference", {}).get("threshold", 0.5))
+            threshold = float(ckpt.get("metrics", {}).get("optimal_threshold", default_threshold))
+            if threshold >= 0.99:
+                logger.warning(
+                    f"Checkpoint optimal_threshold ({threshold:.4f}) >= 0.99; "
+                    f"falling back to {default_threshold:.4f}"
+                )
+                threshold = default_threshold
+            else:
+                logger.info(f"Using threshold from checkpoint: {threshold:.4f}")
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         preprocessor = CodePreprocessor(config)
