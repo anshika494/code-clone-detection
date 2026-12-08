@@ -825,6 +825,14 @@ class TestRegressions(unittest.TestCase):
             self.assertEqual(tokens.count("1"), 1, tokens)
             self.assertEqual(tokens.count("f"), 1, tokens)
 
+    def test_exact_clone_types(self):
+        from app import exact_clone_type
+        base = "int add(int a, int b) { return a + b; }"
+        self.assertEqual(exact_clone_type(base, "int add(int a,int b){return a+b;} // x"), "T1")
+        self.assertEqual(exact_clone_type(base, "int sum(int x, int y) { return x + y; }"), "T2")
+        self.assertIsNone(exact_clone_type(base, "int add(int a, int b) { return a + a; }"))
+        self.assertIsNone(exact_clone_type(base, "String rev(String s) { return s; }"))
+
     def test_triplet_loss_has_gradient(self):
         import torch
         import torch.nn.functional as F

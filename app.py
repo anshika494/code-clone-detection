@@ -140,6 +140,40 @@ def heuristic_similarity(code1: str, code2: str) -> Dict[str, Any]:
     }
 
 
+def exact_clone_type(code1: str, code2: str) -> Optional[str]:
+    """
+    Rule-based check for the clone types that need no model.
+
+    "T1": same tokens once comments and whitespace are ignored.
+    "T2": same tokens after consistently renaming identifiers and
+          replacing literals.
+    None: neither, so only the model can judge.
+    """
+    from src.preprocessing import CodePreprocessor, IdentifierNormalizer
+
+    preprocessor = CodePreprocessor({})
+    normalizer = IdentifierNormalizer()
+    t1 = preprocessor.tokenize(preprocessor.preprocess(code1))
+    t2 = preprocessor.tokenize(preprocessor.preprocess(code2))
+
+    if not t1 or not t2:
+        return None
+    if t1 == t2:
+        return "T1"
+
+    def canonical(tokens):
+        names, out = {}, []
+        for token in tokens:
+            kind = normalizer.normalize_token(token)
+            if kind in ("<ID>", "<TYPE>"):
+                out.append(f"{kind}{names.setdefault(token, len(names))}")
+            else:
+                out.append(kind)
+        return out
+
+    return "T2" if canonical(t1) == canonical(t2) else None
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -268,10 +302,20 @@ def detect():
                 "warning": _model_status.get("message"),
             }
 
-        # The model is binary: a similarity score cannot tell clone types apart
-        result["clone_type"] = (
-            "Clone (type not determined)" if result["is_clone"] else "Not a clone"
-        )
+        # T1/T2 are decided by comparing tokens. The model is only yes/no, so
+        # it cannot separate T3 from T4.
+        exact = exact_clone_type(code1, code2)
+        if exact:
+            result["is_clone"] = True
+            result["confidence"] = "very high"
+            result["clone_type"] = {
+                "T1": "T1: exact clone",
+                "T2": "T2: renamed clone",
+            }[exact]
+        elif result["is_clone"]:
+            result["clone_type"] = "T3 or T4 (model cannot tell which)"
+        else:
+            result["clone_type"] = "Not a clone"
 
         return jsonify(result)
 
