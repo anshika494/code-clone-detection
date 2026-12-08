@@ -26,6 +26,7 @@ The repo covers preprocessing, training, evaluation and inference. It includes s
 - Siamese network with contrastive, cosine, triplet and NT-Xent losses
 - Threshold chosen on the validation set
 - Pair, batch and directory-scan inference
+- Web UI (Flask) with a clone-type label
 - Ablation and hyperparameter scripts
 
 
@@ -79,7 +80,7 @@ Java Source Code
 │  5. Inference & Evaluation          │
 │   • Cosine similarity scoring       │
 │   • Threshold optimization          │
-│   • BigCloneEval integration        │
+│   • BigCloneEval hook (untested)    │
 │   • Per clone-type breakdown        │
 └─────────────────────────────────────┘
 ```
@@ -231,6 +232,30 @@ python scripts/inference.py \
     --input pairs.csv \
     --output results.csv
 ```
+
+---
+
+## 🖥️ Web App
+
+```bash
+python app.py        # then open http://localhost:5050
+```
+
+The app loads `checkpoints/best_model.pt` (not included in the repo; train it first). Without it, the app falls back to a simple token-overlap heuristic.
+
+### How the clone type is labelled
+
+The model only decides **clone or not**. The type shown in the web app comes from rules:
+
+| Label | Rule |
+|---|---|
+| T1: exact | Same tokens, ignoring comments and whitespace |
+| T2: renamed | Same tokens after consistent renaming and replacing literal values |
+| Likely T3 | Model says clone, and at least 50% of statements match |
+| Likely T4 | Model says clone, and less than 50% of statements match |
+| Not a clone | Model says no, and it is not T1 or T2 |
+
+T3 and T4 labels are estimates based on a chosen cut-off. They are not learned by the model and have not been evaluated.
 
 ---
 
