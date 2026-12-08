@@ -278,8 +278,8 @@ class BigCloneBenchDataset(Dataset):
     def __getitem__(self, idx: int) -> Dict:
         pair = self.pairs[idx]
 
-        code1 = pair["code1"]
-        code2 = pair["code2"]
+        code1 = pair.get("code1_processed") or pair["code1"]
+        code2 = pair.get("code2_processed") or pair["code2"]
         label = float(pair["label"])  # 1.0 = clone, 0.0 = non-clone
         clone_type = pair.get("clone_type", 0)
 
@@ -542,6 +542,17 @@ class BigCloneBenchLoader:
                 "clone_pairs_total": self.db.get_clone_count(),
             }
         return stats
+
+
+def load_pair_files(processed_dir: str, prefix: str) -> Tuple[List, List, List]:
+    """Load <prefix>_{train,val,test}_pairs.json from processed_dir."""
+    splits = []
+    for split in ("train", "val", "test"):
+        path = Path(processed_dir) / f"{prefix}_{split}_pairs.json"
+        with open(path, "r", encoding="utf-8") as f:
+            splits.append(json.load(f))
+        logger.info(f"Loaded {len(splits[-1])} {split} pairs from {path}")
+    return tuple(splits)
 
 
 # ---------------------------------------------------------------------------

@@ -8,7 +8,6 @@ Provides a REST API backend for the web interface.
 import sys
 import json
 import logging
-import traceback
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -225,8 +224,8 @@ def detect():
                     ),
                     "steps": [
                         "Comment removal & whitespace normalization",
-                        "Identifier and literal normalization",
-                        "CodeBERT tokenization (max 512 tokens)",
+                        "Input preparation as configured at training time",
+                        "CodeBERT tokenization",
                         "Siamese forward pass → 256-dim L2-normalized embeddings",
                         "Cosine similarity computation",
                         f"Threshold comparison ({threshold:.4f})",
@@ -269,26 +268,16 @@ def detect():
                 "warning": _model_status.get("message"),
             }
 
-        # Add clone type classification — only meaningful when is_clone is True
-        sim = result["similarity"]
-        if not result["is_clone"]:
-            clone_type = "Not a clone"
-        elif sim >= 0.95:
-            clone_type = "T1 — Exact / near-exact clone"
-        elif sim >= 0.80:
-            clone_type = "T2 — Renamed / lightly modified clone"
-        elif sim >= 0.60:
-            clone_type = "T3 — Near-miss clone (modified statements)"
-        else:
-            clone_type = "T4 — Semantic clone (same behavior, different impl.)"
-
-        result["clone_type"] = clone_type
+        # The model is binary: a similarity score cannot tell clone types apart
+        result["clone_type"] = (
+            "Clone (type not determined)" if result["is_clone"] else "Not a clone"
+        )
 
         return jsonify(result)
 
     except Exception as e:
-        logger.error(f"Detection error: {traceback.format_exc()}")
-        return jsonify({"error": str(e), "traceback": traceback.format_exc()}), 500
+        logger.exception("Detection error")
+        return jsonify({"error": "Detection failed. See server logs."}), 500
 
 
 @app.route("/api/preprocess", methods=["POST"])

@@ -22,8 +22,10 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.utils import load_config, setup_logging, set_seed
-from src.dataset import BigCloneBenchLoader, BigCloneBenchDataset, SyntheticCloneDataset
+from src.utils import load_config, setup_logging, set_seed, apply_checkpoint_config
+from src.dataset import (
+    BigCloneBenchLoader, BigCloneBenchDataset, SyntheticCloneDataset, load_pair_files,
+)
 from src.preprocessing import BatchPreprocessor
 from src.embeddings import create_embedding_model
 from src.models import SiameseCloneDetector
@@ -50,6 +52,8 @@ def parse_args():
                         help="Run BigCloneEval evaluation")
     parser.add_argument("--synthetic", action="store_true",
                         help="Use synthetic dataset")
+    parser.add_argument("--pairs-prefix", type=str, default=None,
+                        help="Load <prefix>_{train,val,test}_pairs.json from processed_dir")
     parser.add_argument("--output-dir", type=str, default="results")
     parser.add_argument("--plots", action="store_true", help="Generate plots")
     parser.add_argument("--seed", type=int, default=42)
@@ -151,14 +155,15 @@ def main():
     # Load model
     # -----------------------------------------------------------------------
     logger.info(f"Loading model from: {args.model}")
-    model = SiameseCloneDetector(config)
-    _, tokenizer = create_embedding_model(config)
-
     if not Path(args.model).exists():
         logger.error(f"Checkpoint not found: {args.model}")
         return 1
 
     checkpoint = torch.load(args.model, map_location="cpu", weights_only=False)
+    config = apply_checkpoint_config(config, checkpoint)
+
+    model = SiameseCloneDetector(config)
+    _, tokenizer = create_embedding_model(config)
     state_dict = checkpoint.get("model_state_dict", checkpoint)
     model.load_state_dict(state_dict)
 
@@ -183,6 +188,10 @@ def main():
         t_labels = [p["label"] for p in train_pairs]
         train_pairs, val_pairs = train_test_split(train_pairs, test_size=0.1,
                                                    stratify=t_labels, random_state=42)
+    elif args.pairs_prefix:
+        train_pairs, val_pairs, test_pairs = load_pair_files(
+            config["dataset"]["processed_dir"], args.pairs_prefix
+        )
     else:
         loader = BigCloneBenchLoader(config)
         train_pairs, val_pairs, test_pairs = loader.load_pairs()

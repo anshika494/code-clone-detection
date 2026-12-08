@@ -6,8 +6,8 @@ accelerate>=0.20.0
 tokenizers>=0.13.0
 
 # AST Parsing
-tree-sitter>=0.20.1
-tree-sitter-languages>=1.7.0
+tree-sitter>=0.23.0
+tree-sitter-java>=0.23.0
 javalang>=0.13.0
 
 # Scientific computing

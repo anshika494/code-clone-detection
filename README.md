@@ -12,24 +12,21 @@
 
 </p>
 
-Semantic Clone Detection is a deep learning system for identifying **Type III (Near-Miss)** and **Type IV (Semantic)** Java code clones using **Abstract Syntax Trees (ASTs)**, **CodeBERT / GraphCodeBERT**, and a **Siamese Neural Network**.
+A deep learning system for detecting **semantic Java code clones** with **CodeBERT** and a **Siamese network**. AST-linearized input is available as an option.
 
-The project provides an end-to-end pipeline including preprocessing, AST generation, transformer embeddings, training, evaluation, and inference on BigCloneBench.
+The repo covers preprocessing, training, evaluation and inference. It includes sampled Java pairs from Project CodeNet and a small synthetic set for smoke tests. A BigCloneBench loader is included, but the results here are not from BigCloneBench.
 
 
 ---
 ## ✨ Features
 
-- AST-based preprocessing
-- Tree-Sitter parser
-- CodeBERT / GraphCodeBERT
-- Siamese Neural Network
-- BigCloneBench support
-- BigCloneEval integration
-- Multiple loss functions
-- Hyperparameter search
-- Batch inference
-- Synthetic dataset support
+- Comment removal, with optional identifier/literal normalization
+- Optional AST input (Tree-Sitter, javalang fallback)
+- CodeBERT / GraphCodeBERT backbone
+- Siamese network with contrastive, cosine, triplet and NT-Xent losses
+- Threshold chosen on the validation set
+- Pair, batch and directory-scan inference
+- Ablation and hyperparameter scripts
 
 
 ## 🏗️ System Architecture
@@ -41,17 +38,17 @@ Java Source Code
 ┌─────────────────────────────────────┐
 │  1. Preprocessing Pipeline          │
 │   • Comment removal (state machine) │
-│   • Identifier normalization        │
-│   • Literal normalization           │
+│   • Identifier normalization (opt.) │
+│   • Literal normalization (opt.)    │
 │   • Whitespace normalization        │
 └──────────────┬──────────────────────┘
                │
                ▼
 ┌─────────────────────────────────────┐
-│  2. AST Generation                  │
+│  2. AST Generation (optional)       │
 │   • Tree-Sitter (primary)           │
 │   • javalang (fallback)             │
-│   • Linearization: preorder BFS     │
+│   • Linearization: preorder         │
 └──────────────┬──────────────────────┘
                │
                ▼
@@ -73,7 +70,7 @@ Java Source Code
 │  4. Loss & Training                 │
 │   • Contrastive Loss                │
 │   • Cosine Similarity Loss          │
-│   • Triplet Loss (hard negative)    │
+│   • Triplet Loss (in-batch negative)│
 │   • NT-Xent Loss                    │
 └──────────────┬──────────────────────┘
                │
@@ -183,11 +180,22 @@ python scripts/evaluate.py --config configs/config.yaml \
     --model checkpoints/best_model.pt --synthetic
 ```
 
-### Full Training on BigCloneBench
+### Training on the included CodeNet pairs
+
+```bash
+P=hf_qiankunmu__Project_CodeNet_Python800_and_Java250
+python scripts/train.py --config configs/config.yaml --pairs-prefix $P
+python scripts/evaluate.py --config configs/config.yaml \
+    --model checkpoints/best_model.pt --pairs-prefix $P --plots
+```
+
+A GPU is strongly recommended. Add `--use-ast` to train on AST input; evaluation and inference then follow the checkpoint's setting.
+
+### Training on BigCloneBench (not yet tested)
 
 ```bash
 # Step 1: Preprocess (run once)
-python scripts/preprocess.py --config configs/config.yaml --use-ast --workers 8
+python scripts/preprocess.py --config configs/config.yaml
 
 # Step 2: Train
 python scripts/train.py \
@@ -240,14 +248,14 @@ model:
 
 training:
   epochs: 10
-  batch_size: 32
+  batch_size: 8
   learning_rate: 2.0e-5
   fp16: true                               # mixed precision
 
 preprocessing:
   remove_comments: true
-  normalize_identifiers: true
-  normalize_literals: true
+  normalize_identifiers: false
+  normalize_literals: false
 
 ast:
   parser: "tree-sitter"                   # tree-sitter | javalang
@@ -352,24 +360,24 @@ Where D = Euclidean distance, y = 1 for clones.
 L = y·(1 - cos_sim) + (1-y)·max(0, cos_sim - margin)
 ```
 
-**Triplet Loss** with hard negative mining:
+**Triplet Loss** with in-batch hard negatives:
 ```
 L = max(0, d(a,p) - d(a,n) + margin)
 ```
 
 ---
 
-## 📈 Expected Results
+## 📈 Results
 
-On BigCloneBench (T3 + T4 clones):
+CodeNet Java test split (600 pairs, balanced; clones are different solutions to the same problem):
 
-| Model | Precision | Recall | F1 | ROC-AUC |
+| Accuracy | Precision | Recall | F1 | ROC-AUC |
 |---|---|---|---|---|
-| CodeBERT + Contrastive | ~0.85 | ~0.82 | ~0.83 | ~0.91 |
-| GraphCodeBERT + Cosine | ~0.87 | ~0.84 | ~0.85 | ~0.92 |
-| CodeBERT + NT-Xent | ~0.84 | ~0.86 | ~0.85 | ~0.91 |
+| 0.63 | 0.58 | 0.91 | 0.71 | 0.72 |
 
-*Results vary with training size and hyperparameters.*
+These come from an **earlier version of the pipeline** (normalized identifiers, and a threshold tuned on the test set, so they are optimistic). For reference, predicting "clone" for every pair gives F1 0.67. They will be replaced after retraining.
+
+`results/test_results.json` (all 1.0) comes from synthetic data with the same pairs in train and test. It is not a performance result.
 
 ---
 

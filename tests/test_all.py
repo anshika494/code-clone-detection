@@ -788,6 +788,62 @@ class TestPipelineIntegration(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Test: regressions
+# ---------------------------------------------------------------------------
+
+class TestRegressions(unittest.TestCase):
+
+    def test_evaluate_does_not_tune_threshold_on_eval_data(self):
+        from src.evaluation import CloneDetectionEvaluator
+        sims = np.array([0.7, 0.8, 0.9, 0.95])
+        labels = np.array([0, 0, 1, 1])
+        results = CloneDetectionEvaluator(TEST_CONFIG).evaluate(sims, labels)
+        self.assertEqual(results["overall"]["threshold"], 0.5)
+
+    def test_raw_mode_keeps_names(self):
+        from src.preprocessing import CodePreprocessor
+        config = {"preprocessing": {"normalize_identifiers": False,
+                                    "normalize_literals": False}}
+        out = CodePreprocessor(config).preprocess_for_model(
+            "int addTax(int price) { return price + 18; } // note")
+        self.assertIn("addTax", out)
+        self.assertIn("18", out)
+        self.assertNotIn("note", out)
+
+    def test_dataset_prefers_processed_code(self):
+        from src.dataset import BigCloneBenchDataset
+        item = BigCloneBenchDataset([{"code1": "a", "code2": "b", "label": 1,
+                                      "code1_processed": "x", "code2_processed": "y"}])[0]
+        self.assertEqual((item["code1"], item["code2"]), ("x", "y"))
+
+    def test_ast_nodes_appear_once(self):
+        from src.ast_processing import ASTLinearizer, JavalangParser, TreeSitterParser
+        for parser in (JavalangParser(), TreeSitterParser()):
+            if not parser.is_available():
+                continue
+            tokens = ASTLinearizer().linearize(parser.parse("int f(int a) { return a + 1; }"))
+            self.assertEqual(tokens.count("1"), 1, tokens)
+            self.assertEqual(tokens.count("f"), 1, tokens)
+
+    def test_triplet_loss_has_gradient(self):
+        import torch
+        import torch.nn.functional as F
+        from src.models import SiameseCloneDetector, TripletLoss
+
+        class Stub:
+            criterion = TripletLoss(margin=1.0)
+
+        torch.manual_seed(0)
+        raw = torch.randn(4, 8, requires_grad=True)
+        emb1 = F.normalize(raw, dim=-1)
+        emb2 = F.normalize(torch.randn(4, 8), dim=-1)
+        for labels in (torch.tensor([1., 1., 0., 0.]), torch.zeros(4)):
+            loss = SiameseCloneDetector._in_batch_triplet_loss(Stub(), emb1, emb2, labels)
+            loss.backward(retain_graph=True)
+            self.assertEqual(bool(loss > 0), bool(labels.any()))
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 

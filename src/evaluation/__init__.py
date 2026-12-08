@@ -367,7 +367,8 @@ class CloneDetectionEvaluator:
             labels: True binary labels [N]
             clone_types: Clone type per pair [N] (optional)
             pairs: Original pair dicts (for BCE) (optional)
-            threshold: Decision threshold (None = auto-optimize on data)
+            threshold: Decision threshold chosen on validation data. None uses
+                       config inference.threshold; it is never tuned here.
             run_bce: Whether to run BigCloneEval
 
         Returns:
@@ -375,10 +376,10 @@ class CloneDetectionEvaluator:
         """
         results = {}
 
-        # 1. Find optimal threshold if not given
+        # 1. Never tune the threshold on the data being evaluated
         if threshold is None:
-            threshold, _ = find_optimal_threshold(similarities, labels)
-            logger.info(f"Optimal threshold: {threshold:.4f}")
+            threshold = float(self.config.get("inference", {}).get("threshold", 0.5))
+            logger.warning(f"No threshold given; using config default {threshold:.4f}")
 
         # 2. Standard metrics
         metrics = compute_metrics(similarities, labels, threshold=threshold)
