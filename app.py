@@ -174,6 +174,38 @@ def exact_clone_type(code1: str, code2: str) -> Optional[str]:
     return "T2" if canonical(t1) == canonical(t2) else None
 
 
+def statement_similarity(code1: str, code2: str) -> float:
+    """
+    Share of statements two snippets have in common (0 to 1), ignoring
+    formatting, comments, identifier names and literal values.
+    """
+    from difflib import SequenceMatcher
+    from src.preprocessing import CodePreprocessor, IdentifierNormalizer
+
+    preprocessor = CodePreprocessor({})
+    normalizer = IdentifierNormalizer()
+
+    def statements(code):
+        out, current = [], []
+        depth = 0  # keeps the semicolons inside for(...) together
+        for token in preprocessor.tokenize(preprocessor.preprocess(code)):
+            depth += {"(": 1, ")": -1}.get(token, 0)
+            if token in ("{", "}", ";") and depth <= 0:
+                if current:
+                    out.append(" ".join(current))
+                current = []
+            else:
+                current.append(normalizer.normalize_token(token))
+        if current:
+            out.append(" ".join(current))
+        return out
+
+    a, b = statements(code1), statements(code2)
+    if not a or not b:
+        return 0.0
+    return SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -302,8 +334,8 @@ def detect():
                 "warning": _model_status.get("message"),
             }
 
-        # T1/T2 are decided by comparing tokens. The model is only yes/no, so
-        # it cannot separate T3 from T4.
+        # T1/T2 are decided by comparing tokens. For other pairs the model
+        # decides clone or not, and statement overlap only estimates T3 vs T4.
         exact = exact_clone_type(code1, code2)
         if exact:
             result["is_clone"] = True
@@ -313,7 +345,9 @@ def detect():
                 "T2": "T2: renamed clone",
             }[exact]
         elif result["is_clone"]:
-            result["clone_type"] = "T3 or T4 (model cannot tell which)"
+            overlap = statement_similarity(code1, code2)
+            label = "T3: near-miss" if overlap >= 0.5 else "T4: semantic"
+            result["clone_type"] = f"Likely {label} ({overlap:.0%} statement overlap)"
         else:
             result["clone_type"] = "Not a clone"
 

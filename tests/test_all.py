@@ -833,6 +833,16 @@ class TestRegressions(unittest.TestCase):
         self.assertIsNone(exact_clone_type(base, "int add(int a, int b) { return a + a; }"))
         self.assertIsNone(exact_clone_type(base, "String rev(String s) { return s; }"))
 
+    def test_statement_similarity_separates_t3_and_t4(self):
+        from app import statement_similarity
+        loop = ("int sum(int n) { int total = 0; "
+                "for (int i = 1; i <= n; i++) { total += i; } return total; }")
+        edited = ("int sum(int n) { int total = 0; "
+                  "for (int i = 1; i <= n; i++) { total += i; log(i); } return total; }")
+        recursive = "int sum(int n) { if (n <= 0) return 0; return n + sum(n - 1); }"
+        self.assertGreaterEqual(statement_similarity(loop, edited), 0.5)
+        self.assertLess(statement_similarity(loop, recursive), 0.5)
+
     def test_triplet_loss_has_gradient(self):
         import torch
         import torch.nn.functional as F
